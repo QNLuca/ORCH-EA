@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 
 import traceback
 import logging
-from utils.leapBudget import init_budget_once, get_status
+from utils.leapBudget import init_budget_once, get_status, reset_budget
 from version import __version__
 
 #carica le variabili contenute nel file .env
@@ -103,6 +103,14 @@ class BenchmarkRequest(BaseModel):
     n_instances: Optional[int] = 45
     """
     Indica il numero di istanze su cui effettuare i test. Valori disponibili: 45, 30, 20, 5.
+    """
+
+class ResetBudgetRequest(BaseModel):
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+    confirm: bool = False
+    """
+    Conferma il reset del budget Leap a 180s.
     """
 
 class JobSubmitResponse(BaseModel):
@@ -232,8 +240,7 @@ def run_benchmark_pipeline(job_id: str, req: LPUrlRequest):
 def background_benchmark_task(req: BenchmarkRequest):
     global benchmark_status
 
-    total_budget_us = 180 * 1_000_000
-    init_budget_once(int(total_budget_us))  #in microsecondi, inizializzo solo la prima volta
+    init_budget_once()  #inizializza solo la prima volta a 180s 
     print("Leap budget:", get_status())
     
     if req.ablation_test:
@@ -297,7 +304,7 @@ def start_benchmark(request: BenchmarkRequest, background_tasks: BackgroundTasks
     if request.ablation_test and request.regret_test:
         raise HTTPException(
             status_code=400,
-            detail="ablation test e regret test non possono essere eseguiti contemporaneamente."
+            detail="Ablation test e regret test non possono essere eseguiti contemporaneamente."
         )
 
     if request.n_instances not in [45,30,20,16,5]:
@@ -308,6 +315,17 @@ def start_benchmark(request: BenchmarkRequest, background_tasks: BackgroundTasks
     
     background_tasks.add_task(background_benchmark_task, request)
     return {"message": "Benchmark avviato con successo in background."}
+
+@app.post("/reset-leap-budget")
+def reset_leap_budget(request: ResetBudgetRequest):
+    if not request.confirm:
+        raise HTTPException(
+            status_code=400,
+            detail="Budget NON reimpostato: impostare confirm=true se si vuole procedere."
+        )
+    
+    status = reset_budget()
+    return {"status": "OK", "budget": status}
 
 @app.get("/benchmark-local-files-status")
 def get_benchmark_status():
